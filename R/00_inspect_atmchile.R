@@ -60,7 +60,7 @@ readr::write_csv(dicc, "output/diccionario_pm25_sample.csv")
 if ("date" %in% names(pm25_sample)) {
   fh <- lubridate::parse_date_time(
     pm25_sample$date,
-    orders = c("dmy HMS","dmy HM","ymd HMS","ymd HM","dmy","ymd"),
+    orders = "dmy HM",                   # dd/mm/aaaa HH:MM
     tz = "America/Santiago"
   )
   cat("\nChequeo parseo fecha-hora (primeras 5):\n"); print(utils::head(fh, 5))
@@ -69,3 +69,51 @@ if ("date" %in% names(pm25_sample)) {
 }
 
 cat("\nListo. Este script no transforma datos, solo inspecciona y documenta.\n")
+
+# Ver cantidad de NA ------------------------------------------------------
+dicc |> dplyr::arrange(dplyr::desc(n_na)) |> print(n = nrow(dicc))
+
+# Diccionario de Estaciones en la RM --------------------------------------
+if (!is.null(cat_est)) {
+  dicc_sites <- cat_est |>
+    dplyr::filter(Region == "RM") |>
+    dplyr::select(site = Ciudad, estacion_nombre = Estacion) |>
+    dplyr::distinct()
+  
+  # Vista rápida
+  cat("\nDiccionario site → estación (RM):\n")
+  print(head(dicc_sites, 10))
+}
+
+# Guardar diccionario de estaciones de la RM en CSV -----------------------
+if (!is.null(cat_est)) {
+  dicc_sites <- cat_est |>
+    dplyr::filter(Region == "RM") |>
+    dplyr::select(site = Ciudad, estacion_nombre = Estacion) |>
+    dplyr::distinct()
+  
+  dir.create("output", showWarnings = FALSE)
+  readr::write_csv(dicc_sites, "output/diccionario_estaciones_RM.csv")
+  
+  cat("\nDiccionario site → estación (RM) guardado en output/diccionario_estaciones_RM.csv\n")
+  print(head(dicc_sites, 10))
+}
+
+
+# Cuenta de cuantas estaciones PM2.5 aparecen en la muestra ----------------
+if (exists("pm25_sample")) {
+  n_est_muestra <- dplyr::n_distinct(pm25_sample$site)
+  cat("\nEstaciones distintas en la muestra descargada:", n_est_muestra, "\n")
+}
+
+# Asegura que la columna Región exista ------------------------------------
+if (!is.null(cat_est)) {
+  nm <- names(cat_est)
+  if (!"Region" %in% nm || !"Ciudad" %in% nm || !"Estacion" %in% nm) {
+    cat("\nAviso: el catálogo no tiene las columnas esperadas (Region/Ciudad/Estacion).\n")
+  }
+}
+
+
+
+
