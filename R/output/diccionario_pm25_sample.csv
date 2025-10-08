@@ -1,0 +1,7 @@
+nombre,clase,n_na
+date,character,0
+site,character,0
+longitude,numeric,0
+latitude,numeric,0
+s.PM25,character,0
+PM25,numeric,2
