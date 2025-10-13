@@ -1,118 +1,210 @@
+# ------------------------------------------------------------------------------
 # R/00_inspect_atmchile.R
-# Objetivo: inspeccionar el paquete AtmChile, ver funciones, estaciones disponibles
-# y generar un "diccionario de columnas" de los datos descargados.
+# Objetivo:
+#   - Verificar instalación y versión del paquete AtmChile.
+#   - Listar funciones públicas y argumentos clave (ChileAirQuality / ChileClimateData).
+#   - Obtener y explorar el catálogo de estaciones (columnas, primeras filas).
+#   - Construir un diccionario de estaciones para la RM (site → nombre + coords)
+#     y guardarlo en output/diccionario_estaciones_RM.csv.
+#   - Descargar una muestra pequeña de PM2.5 (Cerrillos, 2020-01-01 a 2020-01-05)
+#     solo para inspección de estructura, y generar un diccionario de columnas
+#     (output/diccionario_pm25_sample.csv). No transforma datos.
+#
+# Entradas:
+#   - Ninguna entrada local requerida. El script consulta fuentes en línea vía AtmChile.
+#
+# Salidas:
+#   - output/diccionario_estaciones_RM.csv
+#   - output/diccionario_pm25_sample.csv
+#
+# Notas:
+#   - Este script es de inspección/exploración. No guarda datos crudos ni
+#     realiza limpieza/modelado; eso ocurre en scripts posteriores (02_…, 03_…).
+# ------------------------------------------------------------------------------
 
-# ── Paquetes ──────────────────────────────────────────────────────────────────
+suppressPackageStartupMessages({
+  library(here); here::i_am("R/00_inspect_atmchile.R")
+  library(tidyverse)
+  library(lubridate)
+  library(fs)
+  library(cli)
+})
+
+# ¿Dónde está la carpeta raíz de mi proyecto?
+cli::cli_inform("Raíz del proyecto: {here::here()}")
+
+# Estructura de carpetas del proyecto -------------------------------------
+dirs <- c("R", "data_raw", "data_processed", "output", "figs", "reports")
+fs::dir_create(here::here(dirs))
+cli::cli_alert_success("Carpetas listas: {paste(dirs, collapse=', ')}")
+
+# Paquete AtmChile --------------------------------------------------------
 if (!requireNamespace("AtmChile", quietly = TRUE)) install.packages("AtmChile")
-pkgs <- c("AtmChile", "tidyverse", "lubridate")
-invisible(lapply(pkgs, library, character.only = TRUE))
+suppressPackageStartupMessages(library(AtmChile))
 
-# ── Info del paquete ──────────────────────────────────────────────────────────
-cat("\n=== Paquete AtmChile ===\n")
-print(packageDescription("AtmChile")[c("Package","Version","Date/Publication","Maintainer")])
-cat("\nAyuda del paquete: help(package='AtmChile')\n")
-cat("Funciones exportadas:\n")
-print(getNamespaceExports("AtmChile"))
+cli::cli_h1("Paquete AtmChile")
 
-# ── Estaciones / catálogo (si la función lo permite) ──────────────────────────
-cat("\n=== Catálogo de estaciones (si disponible) ===\n")
-cat_est <- tryCatch(ChileAirQuality(), error = function(e) NULL)
-if (is.null(cat_est)) {
-  cat("No se pudo obtener catálogo con ChileAirQuality() sin argumentos.\n")
-} else {
-  cat("Columnas del catálogo:\n"); print(names(cat_est))
-  cat("Primeras filas:\n"); print(utils::head(cat_est, 5))
-}
+desc <- packageDescription("AtmChile") |>
+  {\(x) tibble(
+    Package         = x$Package,
+    Version         = x$Version,
+    DatePublication = x$`Date/Publication`,
+    Maintainer      = x$Maintainer)}()
 
-# ── Descarga de muestra pequeña para inspección ───────────────────────────────
-# El objetivo es SOLO ver estructura/columnas (no análisis todavía).
-# Puedes ajustar la estación y fechas a algo chico.
-rm_stations <- c("Cerrillos")  # una estación para muestra
+print(desc)
 
-cat("\n=== Descarga de muestra PM2.5 (estructura) ===\n")
-pm25_sample <- ChileAirQuality(
-  Comunas        = rm_stations,
+cli::cli_rule("Funciones públicas del paquete")
+tibble(funcion = getNamespaceExports("AtmChile")) |> print(n = Inf)
+
+cli::cli_rule("Argumentos de ChileAirQuality")
+print(args(AtmChile::ChileAirQuality))
+
+cli::cli_rule("Argumentos de ChileClimateData")
+print(args(AtmChile::ChileClimateData))
+
+# 1) ChileAirQuality sin argumentos (exploración de la función) -----------
+cli::cli_h1("Catálogo de estaciones (exploración)")
+
+cat_est <- purrr::possibly(AtmChile::ChileAirQuality, otherwise = NULL)()
+if (is.null(cat_est)) cli::cli_abort("No se pudo traer el catálogo.")
+
+cli::cli_rule("Columnas detectadas")
+tibble::tibble(columna = names(cat_est)) |> print(n = Inf)
+
+cli::cli_rule("Estructura (glimpse)")
+dplyr::glimpse(cat_est)
+
+cli::cli_rule("Primeras 10 filas")
+cat_est |> tibble::as_tibble() |> dplyr::slice_head(n = 10) |> print()
+
+# Diccionario RM (site -> estación) ---------------------------------------
+cli::cli_h2("Diccionario RM (site → estación)")
+
+dicc_sites_rm <- cat_est %>%
+  dplyr::filter(Region == "RM") %>%
+  dplyr::transmute(
+    site = Ciudad,
+    estacion_nombre = Estacion,
+    # OJO: el catálogo viene cruzado:
+    longitude = Latitud,   # -70.x (longitud real)
+    latitude  = Longitud   # -33.x (latitud real)
+  ) %>%
+  dplyr::distinct() %>%
+  dplyr::arrange(estacion_nombre)
+
+# Mostrar conteo y tabla
+cli::cli_text("Estaciones RM disponibles hoy: {nrow(dicc_sites_rm)}")
+cli::cli_rule("Tabla de estaciones RM (ordenada)")
+op <- options(na.print = "NA"); on.exit(options(op), add = TRUE)
+dicc_sites_rm %>%
+  dplyr::select(site, estacion_nombre, longitude, latitude) %>%
+  dplyr::arrange(estacion_nombre) %>%
+  tibble::as_tibble() %>%
+  print(n = Inf, width = Inf)
+
+# Guardar CSV
+readr::write_csv(dicc_sites_rm, here::here("output", "diccionario_estaciones_RM.csv"))
+cli::cli_alert_success("Guardado: {.path output/diccionario_estaciones_RM.csv}")
+
+# 2) ChileAirQuality con argumentos ---------------------------------------
+cli::cli_h1("Muestra PM2.5 para inspección estructural")
+
+pm25_sample <- AtmChile::ChileAirQuality(
+  Comunas        = "Cerrillos",
   Parametros     = "PM25",
   fechadeInicio  = "01/01/2020",
   fechadeTermino = "05/01/2020",
   Site           = FALSE,
   Curar          = TRUE,
-  st             = TRUE
+  st             = TRUE)
+
+cli::cli_rule("Chequeo de coordenadas (diccionario vs muestra)")
+
+# Rango razonable para RM (latitudes ~ -33, longitudes ~ -70)
+cli::cli_text(
+  "Rangos RM — latitude: {paste(range(dicc_sites_rm$latitude), collapse=' a ')}, ",
+  "longitude: {paste(range(dicc_sites_rm$longitude), collapse=' a ')}"
 )
 
-cat("Nombres de columnas:\n"); print(names(pm25_sample))
-cat("\nGlimpse:\n"); print(dplyr::glimpse(pm25_sample))
+# ¿Coincide la ubicación de Cerrillos (CEI) del diccionario con la muestra?
+cat_row <- dplyr::filter(dicc_sites_rm, site == "CEI") %>%
+  dplyr::select(site, estacion_nombre, longitude, latitude)
 
-# ── Diccionario de columnas (nombre, clase, NAs) ──────────────────────────────
-dicc <- tibble::tibble(
-  nombre = names(pm25_sample),
-  clase  = sapply(pm25_sample, function(x) paste(class(x), collapse="/")),
-  n_na   = sapply(pm25_sample, function(x) sum(is.na(x)))
-)
-print(dicc, n = nrow(dicc))
+muestra_row <- pm25_sample %>%
+  dplyr::slice(1) %>%
+  dplyr::select(site, longitude, latitude)
 
-# Guardar diccionario (para el informe / trazabilidad)
-dir.create("output", showWarnings = FALSE)
-readr::write_csv(dicc, "output/diccionario_pm25_sample.csv")
+print(cat_row)
+print(muestra_row)
 
-# ── Tip: probar parseo de fecha-hora de la columna temporal ───────────────────
-# Identifica la columna de tiempo (en tu caso suele llamarse 'date')
-if ("date" %in% names(pm25_sample)) {
-  fh <- lubridate::parse_date_time(
-    pm25_sample$date,
-    orders = "dmy HM",                   # dd/mm/aaaa HH:MM
-    tz = "America/Santiago"
-  )
-  cat("\nChequeo parseo fecha-hora (primeras 5):\n"); print(utils::head(fh, 5))
+if (nrow(cat_row) == 1 &&
+    isTRUE(all.equal(cat_row$longitude, muestra_row$longitude)) &&
+    isTRUE(all.equal(cat_row$latitude,  muestra_row$latitude))) {
+  cli::cli_alert_success("Coordenadas CEI coherentes entre catálogo y muestra.")
 } else {
-  cat("\nNo encontré columna 'date'. Revisa names(pm25_sample) y ajusta arriba.\n")
+  cli::cli_alert_warning("Ojo: coordenadas CEI NO coinciden. Revisa el mapeo Latitud/Longitud.")
 }
 
-cat("\nListo. Este script no transforma datos, solo inspecciona y documenta.\n")
+cli::cli_rule("Estructura de pm25_sample (glimpse)")
+pm25_sample %>% glimpse()
 
-# Ver cantidad de NA ------------------------------------------------------
-dicc |> dplyr::arrange(dplyr::desc(n_na)) |> print(n = nrow(dicc))
+# Diccionario tidy de columnas (nombre, clase, #NA)
+dicc_cols <- tibble(
+  nombre = names(pm25_sample),
+  clase  = purrr::map_chr(pm25_sample, ~ paste(class(.x), collapse = "/")),
+  n_na   = purrr::map_int(pm25_sample, ~ sum(is.na(.x)))
+) %>% arrange(desc(n_na), nombre)
 
-# Diccionario de Estaciones en la RM --------------------------------------
-if (!is.null(cat_est)) {
-  dicc_sites <- cat_est |>
-    dplyr::filter(Region == "RM") |>
-    dplyr::select(site = Ciudad, estacion_nombre = Estacion) |>
-    dplyr::distinct()
+cli::cli_rule("Diccionario de columnas (pm25_sample)")
+print(dicc_cols, n = Inf)
+
+readr::write_csv(dicc_cols, here::here("output","diccionario_pm25_sample.csv"))
+cli::cli_alert_success("Guardado: {.path output/diccionario_pm25_sample.csv}")
+
+# Chequeo de parseo de fecha-hora (si existe columna 'date')
+if ("date" %in% names(pm25_sample)) {
+  fh <- pm25_sample %>%
+    transmute(fecha_hora = parse_date_time(
+      date, orders = "dmy HM", tz = "America/Santiago"
+    )) %>%
+    pull(fecha_hora)
   
-  # Vista rápida
-  cat("\nDiccionario site → estación (RM):\n")
-  print(head(dicc_sites, 10))
+  cli::cli_rule("Chequeo parseo fecha-hora (primeras 5)")
+  tibble(fecha_hora = fh) %>% slice_head(n = 5) %>% print()
+} else {
+  cli::cli_warn("No se encontró columna {.code date} en pm25_sample.")
 }
 
-# Guardar diccionario de estaciones de la RM en CSV -----------------------
-if (!is.null(cat_est)) {
-  dicc_sites <- cat_est |>
-    dplyr::filter(Region == "RM") |>
-    dplyr::select(site = Ciudad, estacion_nombre = Estacion) |>
-    dplyr::distinct()
-  
-  dir.create("output", showWarnings = FALSE)
-  readr::write_csv(dicc_sites, "output/diccionario_estaciones_RM.csv")
-  
-  cat("\nDiccionario site → estación (RM) guardado en output/diccionario_estaciones_RM.csv\n")
-  print(head(dicc_sites, 10))
-}
+cli::cli_h1("Listo")
+cli::cli_inform("Este script inspecciona y documenta. No transforma datos.")
 
 
-# Cuenta de cuantas estaciones PM2.5 aparecen en la muestra ----------------
-if (exists("pm25_sample")) {
-  n_est_muestra <- dplyr::n_distinct(pm25_sample$site)
-  cat("\nEstaciones distintas en la muestra descargada:", n_est_muestra, "\n")
-}
 
-# Asegura que la columna Región exista ------------------------------------
-if (!is.null(cat_est)) {
-  nm <- names(cat_est)
-  if (!"Region" %in% nm || !"Ciudad" %in% nm || !"Estacion" %in% nm) {
-    cat("\nAviso: el catálogo no tiene las columnas esperadas (Region/Ciudad/Estacion).\n")
-  }
-}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

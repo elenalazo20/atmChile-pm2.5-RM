@@ -1,0 +1,88 @@
+---
+title: "PM2.5 en la RM: Informe Final"
+author: "Elena Lazo"
+format:
+  html:
+    toc: true
+    theme: cosmo
+execute:
+  echo: false
+  message: false
+  warning: false
+---
+
+```{r}
+suppressPackageStartupMessages({
+  library(tidyverse); library(lubridate); library(here)
+})
+
+# Anclar {here} a la raíz del proyecto
+here::i_am("reports/informe_final.qmd")
+
+# ==== Carga de datos (robusta) ====
+path_qc  <- here("data_processed","pm25_rm_daily_qc.csv")
+path_all <- here("data_processed","pm25_rm_daily.csv")
+
+pm_daily <- if (file.exists(path_qc)) {
+  readr::read_csv(path_qc, show_col_types = FALSE)
+} else {
+  readr::read_csv(path_all, show_col_types = FALSE)
+}
+
+# Tendencias (pueden no existir si no corriste R05)
+path_tr_lm    <- here("output","trends_lm.csv")
+path_tr_mksen <- here("output","trends_mksen.csv")
+tr_lm    <- if (file.exists(path_tr_lm))    readr::read_csv(path_tr_lm,    show_col_types = FALSE) else NULL
+tr_mksen <- if (file.exists(path_tr_mksen)) readr::read_csv(path_tr_mksen, show_col_types = FALSE) else NULL
+
+# Excedencias (opcional R06)
+path_exc <- here("output","exceedances.csv")
+excs <- if (file.exists(path_exc)) readr::read_csv(path_exc, show_col_types = FALSE) else NULL
+
+# Diccionario para nombres bonitos
+dicc_path <- here("output","diccionario_estaciones_RM.csv")
+dicc <- if (file.exists(dicc_path)) {
+  readr::read_csv(dicc_path, show_col_types = FALSE) |> distinct(site, estacion_nombre)
+} else {
+  pm_daily |> distinct(site) |> mutate(estacion_nombre = site)
+}
+
+# Tipos y join de nombres
+pm_daily <- pm_daily |>
+  mutate(fecha = as.Date(fecha), pm25 = as.numeric(pm25)) |>
+  left_join(dicc, by = "site")
+
+# Helper para incluir figuras con respaldo relativo
+incl_fig <- function(...) {
+  p1 <- here(...)
+  if (!file.exists(p1)) {
+    p2 <- file.path("..", ...)
+    if (file.exists(p2)) return(knitr::include_graphics(p2))
+  }
+  if (file.exists(p1)) knitr::include_graphics(p1) else "Figura no encontrada."
+}
+```
+
+1) Datos y método
+```{r}
+n_reg <- nrow(pm_daily)
+rango <- range(pm_daily$fecha, na.rm = TRUE)
+n_st  <- dplyr::n_distinct(pm_daily$site)
+
+tibble(
+  Indicador = c("Filas (día-estación)", "Rango temporal", "N° estaciones"),
+  Valor = c(scales::comma(n_reg),
+            paste(rango, collapse = " — "),
+            n_st)
+)
+```
+Fuente: SINCA vía AtmChile. Se usó la versión diaria (promedio de horas V/PV) y un mínimo de 18 horas por día para el archivo “QC”.
+
+2) Descriptivos
+2.1 Promedio RM (serie)
+```{r}
+incl_fig("figs","pm25_serie_rm.png")
+```
+
+
+2.2 Series por estación (facetas)
