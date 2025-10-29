@@ -30,6 +30,13 @@ suppressPackageStartupMessages({
   library(cli)
 })
 
+# Opciones útiles (silencio y formatos)
+options(
+  readr.show_col_types = FALSE,   # menos spam al leer CSV
+  dplyr.summarise.inform = FALSE, # menos avisos de summarise()
+  scipen = 999                    # no notación científica fea
+)
+
 # ¿Dónde está la carpeta raíz de mi proyecto?
 cli::cli_inform("Raíz del proyecto: {here::here()}")
 
